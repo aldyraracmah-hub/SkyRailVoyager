@@ -22,6 +22,10 @@ class QVBoxLayout;
 class QHBoxLayout;
 class QFrame;
 class QWidget;
+class GraphView;
+class BstView;
+class StatChart;
+class LabPage;
 
 // Antarmuka bergaya aplikasi pemesanan tiket (Traveloka-like):
 //   Beranda (form pencarian) -> Hasil (kartu tiket + filter) -> Keranjang -> Pesanan
@@ -30,6 +34,7 @@ class MainWindow : public QMainWindow {
     Q_OBJECT
 public:
     explicit MainWindow(QWidget* parent = nullptr);
+    ~MainWindow() override;
 
 private slots:
     // navigasi
@@ -54,10 +59,12 @@ private slots:
     // Rute
     void onRoute();
     void onShowGraph();
+    void onBookRoute();
     // Keranjang & pesanan
     void onRemoveFromCart();
     void onUndo();
     void onCheckout();
+    void onApplyPromo();
     void onProcess();
     void onCancel();
     // Pohon
@@ -65,6 +72,7 @@ private slots:
     void onTreeInorder();
     void onTreeMinMax();
     void onTreeRange();
+    void onShowETicket();
 
 private:
     // ---- pembangun halaman ----
@@ -76,6 +84,11 @@ private:
     QWidget* buildCartPage();
     QWidget* buildOrdersPage();
     QWidget* buildTreePage();
+    QWidget* buildGraphPage();
+    QWidget* buildLabPage();
+    QWidget* buildDashboardPage();
+    void refreshDashboard();
+    void saveAll();
 
     // ---- pencarian & hasil ----
     void fillCityCombos();
@@ -85,6 +98,7 @@ private:
     void rebuildFilterWidgets();
     void applyFilters();
     void renderCards();
+    void refreshPromo();
     QWidget* makeTicketCard(const Ticket& t);
     void pickTicket(const QString& id);
     bool isPesawat() const;
@@ -98,6 +112,11 @@ private:
     void refreshBooking();
     QString cityName(int idx) const;
     QString selectedId(QTableWidget* t) const;
+
+    GraphView* graphView_ = nullptr;
+    BstView* bstView_ = nullptr;
+    QSpinBox* bstCount_ = nullptr;
+    QVBoxLayout* dashBody_ = nullptr;
 
     Engine engine_;
     std::vector<Ticket> view_;      // data yang tampil di tabel katalog
@@ -148,14 +167,17 @@ private:
     QLabel* infoLabel_ = nullptr;
 
     // ---- Rute ----
-    QComboBox *routeFrom_ = nullptr, *routeTo_ = nullptr, *routeMode_ = nullptr;
+    QComboBox *routeFrom_ = nullptr, *routeTo_ = nullptr, *routeMode_ = nullptr, *routeModa_ = nullptr;
     QTextBrowser* routeOut_ = nullptr;
+    QPushButton* bookRouteBtn_ = nullptr;
 
     // ---- Keranjang & pesanan ----
     QTableWidget *cartTable_ = nullptr, *pendingTable_ = nullptr, *waitTable_ = nullptr, *historyTable_ = nullptr;
     QLabel *cartTotal_ = nullptr, *stackLabel_ = nullptr, *cartMeta_ = nullptr;
     QLineEdit* nameEdit_ = nullptr;
     QComboBox* classBox_ = nullptr;
+    QLineEdit* promoEdit_ = nullptr;
+    QLabel* promoInfo_ = nullptr;
 
     // ---- Pohon ----
     QPlainTextEdit* treeOut_ = nullptr;

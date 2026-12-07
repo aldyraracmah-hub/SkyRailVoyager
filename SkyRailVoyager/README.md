@@ -29,11 +29,26 @@ kartu tiket, filter, date strip, keranjang, dan antrean pesanan.
 |---|---|---|
 | Sorting (Merge, Quick) | Sorting.h | urut tiket by harga / jam / durasi (halaman Hasil & Katalog) |
 | Searching (Linear, Binary) | Searching.h | cari rute/moda/kelas (linear), cari ID & rentang harga (binary) |
-| Graph + Dijkstra | Graph.h | rute transit termurah / tercepat |
+| Graph + Dijkstra (berbasis jadwal) | Graph.h, Engine.cpp | rute transit termurah / tercepat; sambung 45 menit s/d 24 jam |
 | Tree (BST) | BST.h | indeks harga tiket |
 | Stack | Stack.h | undo keranjang |
-| Queue | Queue.h | waiting list kursi penuh |
+| Queue | Queue.h | waiting list kursi penuh; kursi bebas diberikan ke prioritas tertinggi lalu urutan pesan |
 | Heap / Priority Queue | Heap.h | antrean pemesanan VIP > Member > Reguler, min-heap Dijkstra |
+
+## Kode promo (dipakai saat checkout)
+| Kode | Potongan | Syarat |
+|---|---|---|
+| MEMBER10 | 10% | semua tiket, kelas Member & VIP |
+| VIP15 | 15% | semua tiket, kelas VIP |
+| KERETA20 | 20% | semua tiket kereta api, semua kelas |
+
+## Pengujian
+Logika engine (tanpa Qt) diuji otomatis: BST vs brute force, validitas jadwal transit,
+rute tercepat vs tiket langsung, prioritas waiting list, dan perhitungan promo.
+
+    cd tests
+    g++ -std=c++17 -Wall -Wextra -I../src test_engine.cpp ../src/Engine.cpp ../src/DataStore.cpp -o test_engine
+    ./test_engine
 
 ## Build
     cmake -S . -B build

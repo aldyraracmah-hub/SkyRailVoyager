@@ -28,11 +28,13 @@ class PriceTree {
         if (!n) return;
         inorderRec(n->l, out); out.push_back(n->t); inorderRec(n->r, out);
     }
+    // Kunci (harga, id): harga yang SAMA bisa berada di kedua sisi node,
+    // karena itu pruning memakai <= dan >= (bukan < dan >).
     static void rangeRec(const Node* n, int lo, int hi, std::vector<Ticket>& out) {
         if (!n) return;
-        if (lo < n->t.harga) rangeRec(n->l, lo, hi, out);          // prune sisi kiri
+        if (lo <= n->t.harga) rangeRec(n->l, lo, hi, out);         // sisi kiri mungkin masih punya harga >= lo
         if (n->t.harga >= lo && n->t.harga <= hi) out.push_back(n->t);
-        if (hi > n->t.harga) rangeRec(n->r, lo, hi, out);          // prune sisi kanan
+        if (hi >= n->t.harga) rangeRec(n->r, lo, hi, out);         // sisi kanan mungkin masih punya harga <= hi
     }
     static int heightRec(const Node* n) { return n ? 1 + std::max(heightRec(n->l), heightRec(n->r)) : 0; }
     static void outlineRec(const Node* n, int depth, std::vector<std::string>& lines) {
@@ -66,4 +68,31 @@ public:
     std::vector<Ticket> inorder() const { std::vector<Ticket> o; inorderRec(root_, o); return o; }
     std::vector<Ticket> range(int lo, int hi) const { std::vector<Ticket> o; rangeRec(root_, lo, hi, o); return o; }
     std::vector<std::string> outline() const { std::vector<std::string> l; outlineRec(root_, 0, l); return l; }
+
+    // ---- data untuk visualisasi (dipakai BstView) ----
+    struct NodeLayout {
+        std::string label;   // "Rp 500.000 [TK001]"
+        int depth;           // tingkat (akar = 0)
+        int x;               // urutan in-order (0..n-1) -> posisi horizontal
+        int left, right;     // indeks anak di vektor hasil, -1 jika tidak ada
+    };
+    // Node 0 selalu akar (jika pohon tidak kosong).
+    std::vector<NodeLayout> layout() const {
+        std::vector<NodeLayout> out;
+        int counter = 0;
+        layoutRec(root_, 0, counter, out);
+        return out;
+    }
+private:
+    static int layoutRec(const Node* n, int depth, int& counter, std::vector<NodeLayout>& out) {
+        if (!n) return -1;
+        int idx = (int)out.size();
+        out.push_back({formatRupiah(n->t.harga) + " [" + n->t.id + "]", depth, 0, -1, -1});
+        int l = layoutRec(n->l, depth + 1, counter, out);
+        out[idx].x = counter++;                  // in-order: kiri, akar, kanan
+        int r = layoutRec(n->r, depth + 1, counter, out);
+        out[idx].left = l;
+        out[idx].right = r;
+        return idx;
+    }
 };

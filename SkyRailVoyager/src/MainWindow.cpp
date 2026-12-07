@@ -1,6 +1,10 @@
 #include "MainWindow.h"
 #include "Sorting.h"
 #include "Searching.h"
+#include "Visual.h"
+#include <QDialog>
+
+static const char* DATA_FILE = "skyrail_data.txt";
 
 #include <QStackedWidget>
 #include <QScrollArea>
@@ -30,6 +34,7 @@
 #include <set>
 #include <map>
 #include <algorithm>
+#include <functional>
 
 // ====================================================================
 //  Helper tampilan
@@ -119,6 +124,13 @@ QWidget#page { background: #F2F5F9; }
 QScrollArea { border: none; background: #F2F5F9; }
 QLabel { background: transparent; }
 QToolTip { background: #1A2B3C; color: white; border: none; padding: 4px 8px; }
+/* dialog pesan (QMessageBox): paksa latar terang & teks kontras, supaya tidak ikut tema gelap Windows */
+QMessageBox, QDialog { background: #FFFFFF; }
+QMessageBox QLabel { color: #1A2B3C; background: transparent; font-size: 13px; }
+QMessageBox QPushButton { background: #0770CD; color: white; border: none; border-radius: 8px;
+    padding: 7px 18px; min-width: 80px; font-weight: 700; }
+QMessageBox QPushButton:hover { background: #0A84F0; }
+QMessageBox QPushButton:pressed { background: #055AA5; }
 
 /* ---------- header ---------- */
 QFrame#header { background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #0194F3, stop:1 #0770CD); }
@@ -227,6 +239,8 @@ QStatusBar { background: white; color: #687176; border-top: 1px solid #E3E8EE; }
 //  Konstruktor & navigasi
 // ====================================================================
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
+    std::string msgLoad;
+    engine_.loadState(DATA_FILE, msgLoad);
     setWindowTitle("SkyRail Voyager - Pesan Tiket Pesawat & Kereta Api");
     resize(1280, 820);
     setMinimumSize(1100, 700);
@@ -249,6 +263,9 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     stack_->addWidget(buildCartPage());      // 4
     stack_->addWidget(buildOrdersPage());    // 5
     stack_->addWidget(buildTreePage());      // 6
+    stack_->addWidget(buildGraphPage());     // 7
+    stack_->addWidget(buildLabPage());       // 8
+    stack_->addWidget(buildDashboardPage()); // 9
     lay->addWidget(stack_, 1);
     setCentralWidget(central);
 
@@ -282,6 +299,7 @@ QWidget* MainWindow::buildHeader() {
     const Item items[] = {
         {"Beranda", 0}, {"Katalog Tiket", 2}, {"Rute Terbaik", 3},
         {"Keranjang", 4}, {"Pesanan Saya", 5}, {"Indeks Harga", 6},
+        {"Graf", 7}, {"Algoritma Lab", 8}, {"Dashboard", 9},
     };
     for (const Item& it : items) {
         QPushButton* b = mkButton(QString::fromUtf8(it.text), "nav");
@@ -298,6 +316,7 @@ QWidget* MainWindow::buildHeader() {
 
 void MainWindow::goPage(int idx) {
     stack_->setCurrentIndex(idx);
+    if (idx == 9) refreshDashboard();
     for (auto& p : navBtns_) {
         bool on = (p.second == idx) || (idx == 1 && p.second == 0);   // halaman hasil -> sorot "Beranda"
         p.first->setChecked(on);
@@ -444,29 +463,44 @@ QWidget* MainWindow::buildHomePage() {
     }
     root->addLayout(pg);
 
-    // ---------------- promo ----------------
+    // ---------------- promo & keunggulan ----------------
     root->addWidget(mkLabel("Promo & Keunggulan", "sectionTitle"));
+    // harga termurah Whoosh Jakarta-Bandung dibaca dari data tiket, bukan ditulis manual
+    long whooshMin = -1;
+    for (const Ticket& t : engine_.tickets())
+        if (t.operatorName.find("Whoosh") != std::string::npos &&
+            ((t.from == 3 && t.to == 4) || (t.from == 4 && t.to == 3)))
+            if (whooshMin < 0 || t.harga < whooshMin) whooshMin = t.harga;
     auto* promo = new QHBoxLayout;
     promo->setSpacing(14);
-    struct Promo { const char* obj; const char* title; const char* text; };
-    const Promo promos[] = {
-        {"promo1", "Prioritas VIP & Member", "Pesananmu diproses lebih dulu lewat antrean prioritas (Priority Queue / Heap)."},
-        {"promo2", "Kereta Cepat Whoosh", "Jakarta - Bandung hanya 45 menit, mulai Rp 200.000."},
-        {"promo3", "Waiting List Otomatis", "Kursi penuh? Kamu masuk antrean dan otomatis dapat kursi bila ada pembatalan."},
-    };
-    for (const Promo& p : promos) {
-        auto* f = mkCard(p.obj);
+    auto addPromo = [&](const char* obj, const QString& title, const QString& text,
+                        const QString& btn, std::function<void()> act) {
+        auto* f = mkCard(obj);
         auto* fl = new QVBoxLayout(f);
         fl->setContentsMargins(20, 18, 20, 18);
         fl->setSpacing(6);
-        fl->addWidget(mkLabel(QString::fromUtf8(p.title), "promoTitle"));
-        auto* t = mkLabel(QString::fromUtf8(p.text), "promoText");
+        fl->addWidget(mkLabel(title, "promoTitle"));
+        auto* t = mkLabel(text, "promoText");
         t->setWordWrap(true);
         fl->addWidget(t);
         fl->addStretch();
-        f->setMinimumHeight(110);
+        auto* b = mkButton(btn, "pill");
+        fl->addWidget(b, 0, Qt::AlignLeft);
+        connect(b, &QPushButton::clicked, this, [act]() { act(); });
+        f->setMinimumHeight(150);
         promo->addWidget(f);
-    }
+    };
+    addPromo("promo1", "Kode Promo Member & VIP",
+             "Masukkan MEMBER10 (Member, potongan 10%) atau VIP15 (VIP, potongan 15%) di keranjang. Kelas VIP juga diproses lebih dulu.",
+             "Ke Keranjang", [this]() { goPage(4); });
+    addPromo("promo2", "Kereta Cepat Whoosh",
+             whooshMin > 0
+                 ? QString("Jakarta - Bandung mulai %1. Pakai KERETA20 untuk diskon 20%% tiket kereta.").arg(rp(whooshMin))
+                 : QString("Jakarta - Bandung. Pakai KERETA20 untuk diskon 20% tiket kereta."),
+             "Cari Whoosh", [this]() { applyPreset(3, 4, false); });
+    addPromo("promo3", "Waiting List Otomatis",
+             "Kursi penuh? Kamu masuk antrean. Saat ada pembatalan, kursi diberikan ke VIP dulu, lalu Member, lalu urutan pesan.",
+             "Lihat Pesanan", [this]() { goPage(5); });
     root->addLayout(promo);
 
     auto* note = mkLabel("Harga & jadwal pada aplikasi ini adalah data simulasi untuk keperluan tugas Struktur Data.", "muted");
@@ -846,7 +880,7 @@ void MainWindow::renderCards() {
         bl->setSpacing(8);
         if (base_.empty()) {
             bl->addWidget(mkLabel(st_.pesawat ? "Belum ada penerbangan langsung untuk rute ini" : "Belum ada kereta langsung untuk rute ini", "h2"));
-            RouteResult r = engine_.route(st_.from, st_.to, true);
+            RouteResult r = engine_.route(st_.from, st_.to, true, st_.pesawat ? "Pesawat" : "Kereta");
             if (r.found) {
                 QStringList names;
                 for (int c : r.path) names << cityName(c);
@@ -875,6 +909,7 @@ void MainWindow::onShowTransitRoute() {
     if (a >= 0) routeFrom_->setCurrentIndex(a);
     if (b >= 0) routeTo_->setCurrentIndex(b);
     routeMode_->setCurrentIndex(0);
+    routeModa_->setCurrentIndex(st_.pesawat ? 1 : 2);
     goPage(3);
     onRoute();
 }
@@ -926,7 +961,7 @@ QWidget* MainWindow::makeTicketCard(const Ticket& t) {
     auto* ar = new QVBoxLayout;
     ar->setSpacing(1);
     QString arrTxt = q(formatJam(arr));
-    if (arr >= 1440) arrTxt += "  +" + QString::number(arr / 1440) + "h";
+    if (arr >= 1440) arrTxt += "  (+" + QString::number(arr / 1440) + " hari)";
     ar->addWidget(mkLabel(arrTxt, "timeBig"));
     ar->addWidget(mkLabel(q(engine_.cityCode(t.to, pes)), "codeBold"));
     ar->addWidget(mkLabel(q(engine_.terminalName(t.to, pes)), "muted"));
@@ -1034,8 +1069,9 @@ QWidget* MainWindow::buildCatalogPage() {
     gl->addWidget(idEdit_, 1, 1, 1, 3); gl->addWidget(bId, 1, 4);
 
     minPrice_ = new QSpinBox; maxPrice_ = new QSpinBox;
-    for (QSpinBox* sp : {minPrice_, maxPrice_}) { sp->setRange(0, 10000000); sp->setSingleStep(50000); sp->setPrefix("Rp "); }
-    minPrice_->setValue(200000); maxPrice_->setValue(800000);
+    const int hMaks = ((int)engine_.hargaMaksimum() + 99999) / 100000 * 100000;   // dibulatkan ke atas per Rp 100.000
+    for (QSpinBox* sp : {minPrice_, maxPrice_}) { sp->setRange(0, hMaks + 100000); sp->setSingleStep(50000); sp->setPrefix("Rp "); }
+    minPrice_->setValue(0); maxPrice_->setValue(hMaks);
     auto* bPrice = mkButton("Cari Rentang (Binary Search)", "primary");
     gl->addWidget(mkLabel("Rentang harga", "h3"), 2, 0);
     gl->addWidget(minPrice_, 2, 1); gl->addWidget(maxPrice_, 2, 2); gl->addWidget(bPrice, 2, 4);
@@ -1205,11 +1241,14 @@ QWidget* MainWindow::buildRoutePage() {
     routeFrom_->setCurrentIndex(routeFrom_->findData(0));    // Medan
     routeTo_->setCurrentIndex(routeTo_->findData(30));       // Banyuwangi
     routeMode_->addItems({"Termurah (biaya)", "Tercepat (durasi)"});
+    routeModa_ = new QComboBox;
+    routeModa_->addItems({"Semua moda", "Pesawat", "Kereta"});
     auto* bGo = mkButton("Hitung Rute", "cta");
     auto* bGraph = mkButton("Lihat Graf", "ghost");
     h->addWidget(mkLabel("Asal", "h3"));   h->addWidget(routeFrom_, 1);
     h->addWidget(mkLabel("Tujuan", "h3")); h->addWidget(routeTo_, 1);
     h->addWidget(mkLabel("Kriteria", "h3")); h->addWidget(routeMode_, 1);
+    h->addWidget(mkLabel("Moda", "h3")); h->addWidget(routeModa_, 1);
     h->addWidget(bGo); h->addWidget(bGraph);
     root->addWidget(c);
 
@@ -1218,51 +1257,114 @@ QWidget* MainWindow::buildRoutePage() {
     routeOut_->setHtml("<p style='color:#687176'>Pilih kota asal, tujuan, dan kriteria, lalu tekan <b>Hitung Rute</b>.</p>");
     root->addWidget(routeOut_, 1);
 
+    bookRouteBtn_ = mkButton("Pesan Rute Ini  \u2192", "cta");
+    bookRouteBtn_->setEnabled(false);
+    auto* bookRow = new QHBoxLayout;
+    bookRow->addStretch();
+    bookRow->addWidget(bookRouteBtn_);
+    root->addLayout(bookRow);
+
     connect(bGo,    &QPushButton::clicked, this, &MainWindow::onRoute);
     connect(bGraph, &QPushButton::clicked, this, &MainWindow::onShowGraph);
+    connect(bookRouteBtn_, &QPushButton::clicked, this, &MainWindow::onBookRoute);
     return pageWrap(page);
+}
+
+static std::string modaDipilih(QComboBox* box) {
+    if (box->currentIndex() == 1) return "Pesawat";
+    if (box->currentIndex() == 2) return "Kereta";
+    return "";
 }
 
 void MainWindow::onRoute() {
     int a = routeFrom_->currentData().toInt(), b = routeTo_->currentData().toInt();
     bool byPrice = routeMode_->currentIndex() == 0;
-    if (a == b) { routeOut_->setHtml("<p style='color:#D93025'>Kota asal dan tujuan tidak boleh sama.</p>"); return; }
+    if (a == b) {
+        bookRouteBtn_->setEnabled(false);
+        routeOut_->setHtml("<p style='color:#D93025'>Kota asal dan tujuan tidak boleh sama.</p>");
+        return;
+    }
 
-    RouteResult r = engine_.route(a, b, byPrice);
-    if (!r.found) { routeOut_->setHtml("<p style='color:#D93025'>Tidak ada rute yang menghubungkan kedua kota.</p>"); return; }
+    RouteResult r = engine_.route(a, b, byPrice, modaDipilih(routeModa_));
+    bookRouteBtn_->setEnabled(r.found);
+    if (graphView_) graphView_->setPath(r.found ? r.path : std::vector<int>{});
+    if (!r.found) {
+        routeOut_->setHtml("<p style='color:#D93025'>Tidak ada rute yang menghubungkan kedua kota untuk moda ini.</p>");
+        return;
+    }
+
+    // tanggal tiap ruas: hari ke-0 = tanggal pencarian, lintas tengah malam -> hari berikutnya
+    const QDate base = st_.date;
+    auto tgl = [&](long menit) {
+        return QLocale().toString(base.addDays((int)(menit / 1440)), "ddd dd MMM");
+    };
 
     QString out = "<div style='font-size:14px'>";
-    out += QString("<h2 style='color:#0770CD'>Rute %1</h2>").arg(byPrice ? "Termurah" : "Tercepat");
+    out += QString("<h2 style='color:#0770CD'>Rute %1 (%2)</h2>")
+               .arg(byPrice ? "Termurah" : "Tercepat", routeModa_->currentText());
     QStringList names;
     for (int c : r.path) names << ("<b>" + cityName(c) + "</b>");
     out += "<p style='font-size:15px'>" + names.join("  &#10140;  ") + "</p>";
 
     out += "<table width='100%' cellspacing='0' cellpadding='9'>";
     out += "<tr bgcolor='#F2F6FA'><th align='left'>No</th><th align='left'>Perjalanan</th><th align='left'>Tiket</th>"
-           "<th align='left'>Berangkat</th><th align='left'>Durasi</th><th align='right'>Harga</th></tr>";
-    long totalHarga = 0, totalDurasi = 0;
-    int no = 1;
-    for (const Ticket& t : r.legs) {
+           "<th align='left'>Berangkat</th><th align='left'>Tiba</th><th align='left'>Tunggu</th>"
+           "<th align='left'>Durasi</th><th align='right'>Harga</th></tr>";
+    long totalHarga = 0;
+    for (size_t i = 0; i < r.legs.size(); ++i) {
+        const Ticket& t = r.legs[i];
         bool pes = (t.mode == "Pesawat");
-        QString row = (no % 2 == 0) ? " bgcolor='#F9FBFD'" : "";
+        QString row = (i % 2 == 1) ? " bgcolor='#F9FBFD'" : "";
         out += "<tr" + row + ">";
-        out += "<td>" + QString::number(no) + "</td>";
+        out += "<td>" + QString::number(i + 1) + "</td>";
         out += "<td><b>" + cityLabel(t.from, pes) + "</b> &#10140; <b>" + cityLabel(t.to, pes) + "</b></td>";
-        out += "<td>" + q(t.mode) + " &middot; " + q(t.operatorName) + " " + q(t.kode) + "<br><span style='color:#687176'>" + q(t.id) + " &middot; " + q(t.kelas) + "</span></td>";
-        out += "<td>" + q(formatJam(t.berangkat)) + "</td>";
+        out += "<td>" + q(t.mode) + " &middot; " + q(t.operatorName) + " " + q(t.kode) + "<br><span style='color:#687176'>"
+               + q(t.id) + " &middot; " + q(t.kelas) + "</span></td>";
+        out += "<td>" + q(formatJam((int)(r.depAbs[i] % 1440))) + "<br><span style='color:#687176'>" + tgl(r.depAbs[i]) + "</span></td>";
+        out += "<td>" + q(formatJam((int)(r.arrAbs[i] % 1440))) + "<br><span style='color:#687176'>" + tgl(r.arrAbs[i]) + "</span></td>";
+        out += "<td>" + (i == 0 ? QString("-") : q(formatDurasi(r.tunggu[i]))) + "</td>";
         out += "<td>" + q(formatDurasi(t.durasi)) + "</td>";
         out += "<td align='right' style='color:#FF5E1F'><b>" + rp(t.harga) + "</b></td></tr>";
         totalHarga += t.harga;
-        totalDurasi += t.durasi;
-        ++no;
     }
     out += "</table><br>";
     out += "<table cellspacing='0' cellpadding='6'>";
-    out += QString("<tr><td>Jumlah transit</td><td>: <b>%1 kali</b></td></tr>").arg((int)r.path.size() - 2);
+    out += QString("<tr><td>Jumlah transit</td><td>: <b>%1 kali</b></td></tr>").arg((int)r.legs.size() - 1);
     out += "<tr><td>Total biaya</td><td>: <b style='color:#FF5E1F'>" + rp(totalHarga) + "</b></td></tr>";
-    out += "<tr><td>Total durasi di perjalanan</td><td>: <b>" + q(formatDurasi((int)totalDurasi)) + "</b> <span style='color:#687176'>(belum termasuk waktu tunggu transit)</span></td></tr>";
+    out += "<tr><td>Lama perjalanan</td><td>: <b>" + q(formatDurasi(r.elapsed)) + "</b> "
+           "<span style='color:#687176'>(sudah termasuk waktu tunggu transit)</span></td></tr>";
     out += "</table></div>";
     routeOut_->setHtml(out);
+}
+
+// Pesan rute yang sedang ditampilkan: semua ruasnya masuk keranjang lalu dibawa ke Checkout.
+void MainWindow::onBookRoute() {
+    int a = routeFrom_->currentData().toInt(), b = routeTo_->currentData().toInt();
+    bool byPrice = routeMode_->currentIndex() == 0;
+    RouteResult r = engine_.route(a, b, byPrice, modaDipilih(routeModa_));
+    if (!r.found) { statusBar()->showMessage("Hitung rute terlebih dahulu."); return; }
+
+    int masuk = 0;
+    QStringList dilewati;
+    for (const Ticket& t : r.legs) {
+        std::string msg;
+        if (engine_.addToCart(t.id, msg)) ++masuk;
+        else dilewati << q(msg);
+    }
+    refreshCart();
+    if (masuk == 0) {
+        QMessageBox::information(this, "Rute tidak bisa dipesan", dilewati.join("\n"));
+        goPage(4);
+        return;
+    }
+    if (!dilewati.isEmpty())
+        QMessageBox::information(this, "Sebagian ruas dilewati", dilewati.join("\n"));
+    statusBar()->showMessage(QString("%1 ruas rute ditambahkan ke keranjang. Lengkapi nama lalu checkout.").arg(masuk));
+    goPage(4);
+}
+
+MainWindow::~MainWindow() {
+    saveAll();
 }
 
 void MainWindow::onShowGraph() {
@@ -1327,6 +1429,17 @@ QWidget* MainWindow::buildCartPage() {
     auto* hint = mkLabel("VIP > Member > Reguler: pesananmu diproses lebih dulu lewat Priority Queue (Heap).", "muted");
     hint->setWordWrap(true);
     rv->addWidget(hint);
+    rv->addWidget(mkLabel("KODE PROMO", "fieldLabel"));
+    auto* promoRow = new QHBoxLayout;
+    promoEdit_ = new QLineEdit;
+    promoEdit_->setPlaceholderText("contoh: MEMBER10");
+    auto* bPromo = mkButton("Terapkan", "ghost");
+    promoRow->addWidget(promoEdit_, 1);
+    promoRow->addWidget(bPromo);
+    rv->addLayout(promoRow);
+    promoInfo_ = mkLabel("", "muted");
+    promoInfo_->setWordWrap(true);
+    rv->addWidget(promoInfo_);
     rv->addWidget(mkSep());
     rv->addWidget(mkLabel("Ringkasan Pesanan", "h3"));
     cartMeta_ = mkLabel("", "muted");
@@ -1347,6 +1460,10 @@ QWidget* MainWindow::buildCartPage() {
     connect(bUndo,     &QPushButton::clicked, this, &MainWindow::onUndo);
     connect(bMore,     &QPushButton::clicked, this, &MainWindow::onEditSearch);
     connect(bCheckout, &QPushButton::clicked, this, &MainWindow::onCheckout);
+    connect(bPromo,    &QPushButton::clicked, this, &MainWindow::onApplyPromo);
+    connect(promoEdit_, &QLineEdit::returnPressed, this, &MainWindow::onApplyPromo);
+    connect(promoEdit_, &QLineEdit::textChanged, this, [this](const QString&) { refreshPromo(); });
+    connect(classBox_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) { refreshPromo(); });
     return pageWrap(page);
 }
 
@@ -1362,9 +1479,9 @@ void MainWindow::refreshCart() {
         setCell(cartTable_, r, 3, t ? q(formatJam(t->berangkat)) : QString("?"), true);
         setCell(cartTable_, r, 4, t ? rp(t->harga) : QString("?"));
     }
-    cartTotal_->setText(rp(engine_.cartTotal()));
+    refreshPromo();
     cartMeta_->setText(QString("%1 tiket  \u00B7  %2 penumpang\nTanggal: %3")
-                           .arg(c.size()).arg(engine_.passengers()).arg(q(engine_.travelDate())));
+                           .arg(c.size()).arg(engine_.cartPassengers()).arg(q(engine_.cartDate())));
 
     QStringList parts;
     for (const CartAction& a : engine_.undoView())
@@ -1372,6 +1489,34 @@ void MainWindow::refreshCart() {
     stackLabel_->setText("Stack undo (atas \u2192 bawah): " + (parts.isEmpty() ? QString("(kosong)") : parts.join(", ")));
 
     if (navCart_) navCart_->setText(c.empty() ? QString("Keranjang") : QString("Keranjang (%1)").arg(c.size()));
+}
+
+// Pratinjau total keranjang setelah kode promo (kelas keanggotaan ikut dihitung).
+void MainWindow::refreshPromo() {
+    if (!promoEdit_ || !promoInfo_ || !cartTotal_) return;
+    std::string kode = promoEdit_->text().trimmed().toStdString();
+    int prio = classBox_->currentIndex() + 1;
+    std::string msg;
+    long total  = engine_.cartTotalWith(kode, prio);
+    long normal = engine_.cartTotalWith("", prio);
+    cartTotal_->setText(rp(total));
+    if (kode.empty()) {
+        promoInfo_->setText("Kode tersedia: MEMBER10 (Member, -10%), VIP15 (VIP, -15%), KERETA20 (tiket kereta, -20%).");
+    } else if (engine_.validatePromo(kode, prio, msg)) {
+        const PromoDef* p = findPromo(kode);
+        promoInfo_->setText(QString("Kode %1 aktif. Kamu hemat %2.").arg(q(p ? p->kode : kode)).arg(rp(normal - total)));
+    } else {
+        promoInfo_->setText(q(msg));
+    }
+}
+
+void MainWindow::onApplyPromo() {
+    std::string kode = promoEdit_->text().trimmed().toStdString(), msg;
+    if (kode.empty() || engine_.validatePromo(kode, classBox_->currentIndex() + 1, msg))
+        statusBar()->showMessage("Pengaturan promo diperbarui.");
+    else
+        statusBar()->showMessage(q(msg));
+    refreshPromo();
 }
 
 void MainWindow::onRemoveFromCart() {
@@ -1392,17 +1537,19 @@ void MainWindow::onUndo() {
 
 void MainWindow::onCheckout() {
     std::string msg;
-    bool ok = engine_.checkout(nameEdit_->text().trimmed().toStdString(), classBox_->currentIndex() + 1, msg);
+    bool ok = engine_.checkout(nameEdit_->text().trimmed().toStdString(), classBox_->currentIndex() + 1,
+                               promoEdit_->text().trimmed().toStdString(), msg);
     if (ok) {
         QMessageBox::information(this, "Checkout berhasil", q(msg) + "\n\nPesananmu masuk antrean dan akan diproses sesuai prioritas.");
         nameEdit_->clear();
+        promoEdit_->clear();
         st_.phase = 0;
     } else {
         QMessageBox::warning(this, "Checkout gagal", q(msg));
     }
     refreshCart();
     refreshBooking();
-    if (ok) goPage(5);
+    if (ok) { saveAll(); goPage(5); }
 }
 
 // ====================================================================
@@ -1438,8 +1585,8 @@ QWidget* MainWindow::buildOrdersPage() {
     vw->setContentsMargins(20, 16, 20, 16);
     vw->setSpacing(8);
     vw->addWidget(mkLabel("Waiting List", "h2"));
-    vw->addWidget(mkLabel("Queue (FIFO): kursi penuh, otomatis terisi bila ada pembatalan", "muted"));
-    waitTable_ = makeTable({"ID Booking", "Nama", "Tiket", "Pax"});
+    vw->addWidget(mkLabel("Queue: kursi penuh. Saat ada pembatalan, kursi diberikan ke VIP dulu, lalu Member, lalu urutan pesan.", "muted"));
+    waitTable_ = makeTable({"ID Booking", "Nama", "Tiket", "Pax", "Prioritas"});
     vw->addWidget(waitTable_, 1);
     grid->addWidget(cWait, 1, 1);
 
@@ -1448,11 +1595,16 @@ QWidget* MainWindow::buildOrdersPage() {
     vh->setContentsMargins(20, 16, 20, 16);
     vh->setSpacing(8);
     vh->addWidget(mkLabel("Riwayat Pemesanan", "h2"));
-    historyTable_ = makeTable({"ID Booking", "Nama", "Kelas", "Pax", "Terkonfirmasi", "Menunggu", "Total", "Status"});
+    historyTable_ = makeTable({"ID Booking", "Nama", "Kelas", "Pax", "Terkonfirmasi", "Menunggu", "Total", "Status", "Promo"});
     historyTable_->setMinimumHeight(200);
     vh->addWidget(historyTable_);
     auto* bCancel = mkButton("Batalkan Pesanan Terpilih", "danger");
-    vh->addWidget(bCancel, 0, Qt::AlignLeft);
+    auto* bTicket = mkButton("Lihat E-Ticket", "primary");
+    auto* rowBtn = new QHBoxLayout;
+    rowBtn->addWidget(bCancel);
+    rowBtn->addWidget(bTicket);
+    rowBtn->addStretch();
+    vh->addLayout(rowBtn);
     grid->addWidget(cHist, 2, 0, 1, 2);
 
     grid->setRowStretch(1, 3);
@@ -1460,6 +1612,7 @@ QWidget* MainWindow::buildOrdersPage() {
 
     connect(bProcess, &QPushButton::clicked, this, &MainWindow::onProcess);
     connect(bCancel,  &QPushButton::clicked, this, &MainWindow::onCancel);
+    connect(bTicket, &QPushButton::clicked, this, &MainWindow::onShowETicket);
     return pageWrap(page);
 }
 
@@ -1484,6 +1637,7 @@ void MainWindow::refreshBooking() {
         setCell(waitTable_, r, 1, q(wl[r].nama));
         setCell(waitTable_, r, 2, q(wl[r].ticketId), true);
         setCell(waitTable_, r, 3, QString::number(wl[r].penumpang), true);
+        setCell(waitTable_, r, 4, q(namaPrioritas(wl[r].prioritas)), true);
     }
     // riwayat
     const auto& h = engine_.history();
@@ -1501,6 +1655,7 @@ void MainWindow::refreshBooking() {
         setCell(historyTable_, r, 5, wait.isEmpty() ? QString("-") : wait.join(", "));
         setCell(historyTable_, r, 6, rp(b.total));
         setCell(historyTable_, r, 7, b.aktif ? QString("Aktif") : QString("Dibatalkan"), true);
+        setCell(historyTable_, r, 8, b.kodePromo.empty() ? QString("-") : q(b.kodePromo), true);
     }
 }
 
@@ -1511,6 +1666,7 @@ void MainWindow::onProcess() {
     else    statusBar()->showMessage(q(msg));
     refreshBooking();
     syncSeats();
+    saveAll();
 }
 
 void MainWindow::onCancel() {
@@ -1522,6 +1678,7 @@ void MainWindow::onCancel() {
     else    statusBar()->showMessage(q(msg));
     refreshBooking();
     syncSeats();
+    saveAll();
 }
 
 // ====================================================================
@@ -1543,7 +1700,7 @@ QWidget* MainWindow::buildTreePage() {
     auto* b2 = mkButton("In-order (terurut)", "primary");
     auto* b3 = mkButton("Termurah & Termahal", "primary");
     treeMin_ = new QSpinBox; treeMax_ = new QSpinBox;
-    for (QSpinBox* s : {treeMin_, treeMax_}) { s->setRange(0, 10000000); s->setSingleStep(50000); s->setPrefix("Rp "); }
+    for (QSpinBox* s : {treeMin_, treeMax_}) { s->setRange(0, 20000000); s->setSingleStep(50000); s->setPrefix("Rp "); }
     treeMin_->setValue(300000); treeMax_->setValue(700000);
     auto* b4 = mkButton("Query Rentang", "cta");
     h->addWidget(b1); h->addWidget(b2); h->addWidget(b3);
@@ -1563,6 +1720,20 @@ QWidget* MainWindow::buildTreePage() {
     treeOut_->setMinimumHeight(460);
     root->addWidget(treeOut_, 1);
 
+    bstCount_ = new QSpinBox;
+    bstCount_->setRange(3, 540);
+    bstCount_->setValue(15);
+    auto* bGambar = mkButton("Gambar Pohon", "primary");
+    bstView_ = new BstView;
+    bstView_->rebuild(engine_.tickets(), 15);
+    auto* hh = new QHBoxLayout;
+    hh->addWidget(mkLabel("Jumlah tiket di pohon:", "h3"));
+    hh->addWidget(bstCount_);
+    hh->addWidget(bGambar);
+    hh->addStretch();
+    root->addLayout(hh);
+    root->addWidget(bstView_);
+    connect(bGambar, &QPushButton::clicked, this, [this]() { bstView_->rebuild(engine_.tickets(), bstCount_->value()); });
     connect(b1, &QPushButton::clicked, this, &MainWindow::onTreeStructure);
     connect(b2, &QPushButton::clicked, this, &MainWindow::onTreeInorder);
     connect(b3, &QPushButton::clicked, this, &MainWindow::onTreeMinMax);
@@ -1608,4 +1779,150 @@ void MainWindow::onTreeRange() {
     QString out = QString("QUERY RENTANG %1 - %2 : %3 tiket\n\n").arg(rp(lo), rp(hi)).arg(res.size());
     for (const Ticket& t : res) out += describeTicket(t, engine_) + "\n";
     treeOut_->setPlainText(out);
+}
+
+// ====================================================================
+//  VISUALISASI GRAF, ALGORITMA LAB, E-TICKET, DASHBOARD
+// ====================================================================
+QWidget* MainWindow::buildGraphPage() {
+    auto* page = new QWidget;
+    auto* root = new QVBoxLayout(page);
+    root->setContentsMargins(48, 22, 48, 28);
+    root->addWidget(mkLabel("Visualisasi Graf Kota", "h1"));
+    root->addWidget(mkLabel("Titik = kota, garis = tiket. Jalur oranye = rute terakhir dari halaman Rute Terbaik.", "muted"));
+    graphView_ = new GraphView(engine_);
+    root->addWidget(graphView_, 1);
+    return pageWrap(page);
+}
+
+QWidget* MainWindow::buildLabPage() {
+    return pageWrap(new LabPage(engine_));
+}
+
+void MainWindow::saveAll() {
+    std::string m;
+    engine_.saveState(DATA_FILE, m);
+}
+
+void MainWindow::onShowETicket() {
+    QString id = selectedId(historyTable_);
+    if (id.isEmpty()) { statusBar()->showMessage("Pilih pesanan pada tabel riwayat terlebih dahulu."); return; }
+    std::string teks = engine_.eTicket(id.toStdString());
+    if (teks.empty()) { statusBar()->showMessage("E-ticket tidak ditemukan."); return; }
+
+    QDialog dlg(this);
+    dlg.setWindowTitle("E-Ticket " + id);
+    dlg.setMinimumSize(660, 560);
+    auto* v = new QVBoxLayout(&dlg);
+    v->setContentsMargins(20, 18, 20, 18);
+    auto* kotak = new QPlainTextEdit;
+    kotak->setReadOnly(true);
+    kotak->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    kotak->setPlainText(q(teks));
+    v->addWidget(kotak, 1);
+
+    auto* row = new QHBoxLayout;
+    auto* bSimpan = mkButton("Simpan ke File (.txt)", "primary");
+    auto* bTutup = mkButton("Tutup", "ghost");
+    row->addStretch();
+    row->addWidget(bSimpan);
+    row->addWidget(bTutup);
+    v->addLayout(row);
+
+    connect(bTutup, &QPushButton::clicked, &dlg, &QDialog::accept);
+    connect(bSimpan, &QPushButton::clicked, this, [this, id]() {
+        std::string msg;
+        engine_.saveETicket(id.toStdString(), "E-Ticket_" + id.toStdString() + ".txt", msg);
+        statusBar()->showMessage(q(msg));
+    });
+    dlg.exec();
+}
+
+QWidget* MainWindow::buildDashboardPage() {
+    auto* page = new QWidget;
+    auto* root = new QVBoxLayout(page);
+    root->setContentsMargins(48, 22, 48, 28);
+    root->setSpacing(16);
+    root->addWidget(mkLabel("Dashboard Statistik", "h1"));
+    root->addWidget(mkLabel("Ringkasan pemesanan, okupansi kursi, dan rute terpopuler. Data diperbarui setiap halaman ini dibuka.", "muted"));
+    auto* body = new QWidget;
+    dashBody_ = new QVBoxLayout(body);
+    dashBody_->setContentsMargins(0, 0, 0, 0);
+    dashBody_->setSpacing(16);
+    root->addWidget(body);
+    root->addStretch();
+    return pageWrap(page);
+}
+
+void MainWindow::refreshDashboard() {
+    if (!dashBody_) return;
+    clearLayout(dashBody_);
+    StatSummary st = engine_.statistik();
+    auto pct = [](int a, int b) { return b > 0 ? (a * 100) / b : 0; };
+    const int terisi = st.terisiPesawat + st.terisiKereta;
+    const int kapasitas = st.kapasitasPesawat + st.kapasitasKereta;
+
+    auto kartu = [](const QString& judul, const QString& nilai, const QString& ket) {
+        QFrame* f = mkCard();
+        auto* fl = new QVBoxLayout(f);
+        fl->setContentsMargins(20, 16, 20, 16);
+        fl->setSpacing(4);
+        fl->addWidget(mkLabel(judul, "muted"));
+        fl->addWidget(mkLabel(nilai, "priceBig"));
+        fl->addWidget(mkLabel(ket, "muted"));
+        return f;
+    };
+
+    auto* cards = new QGridLayout;
+    cards->setSpacing(14);
+    cards->addWidget(kartu("Total Booking", QString::number(st.totalBooking),
+                           QString("%1 aktif, %2 dibatalkan").arg(st.aktif).arg(st.dibatalkan)), 0, 0);
+    cards->addWidget(kartu("Pendapatan", rp(st.pendapatan), "dari booking yang aktif"), 0, 1);
+    cards->addWidget(kartu("Tiket Terkonfirmasi", QString::number(st.tiketTerkonfirmasi),
+                           QString("%1 tiket menunggu di waiting list").arg(st.tiketWaiting)), 0, 2);
+    cards->addWidget(kartu("Okupansi Kursi", QString("%1%").arg(pct(terisi, kapasitas)),
+                           QString("%1 dari %2 kursi terisi").arg(terisi).arg(kapasitas)), 0, 3);
+    dashBody_->addLayout(cards);
+
+    auto* okup = new StatChart;
+    okup->setBars({{"Pesawat", (double)pct(st.terisiPesawat, st.kapasitasPesawat)},
+                   {"Kereta",  (double)pct(st.terisiKereta,  st.kapasitasKereta)}}, "%");
+    auto* kelas = new StatChart;
+    kelas->setBars({{"Reguler", (double)st.prioritasCount[1]},
+                    {"Member",  (double)st.prioritasCount[2]},
+                    {"VIP",     (double)st.prioritasCount[3]}}, " booking");
+
+    auto* baris = new QHBoxLayout;
+    baris->setSpacing(14);
+    QFrame* c1 = mkCard();
+    auto* l1 = new QVBoxLayout(c1);
+    l1->setContentsMargins(20, 16, 20, 16);
+    l1->addWidget(mkLabel("Okupansi kursi per moda", "h2"));
+    l1->addWidget(okup);
+    QFrame* c2 = mkCard();
+    auto* l2 = new QVBoxLayout(c2);
+    l2->setContentsMargins(20, 16, 20, 16);
+    l2->addWidget(mkLabel("Booking per keanggotaan", "h2"));
+    l2->addWidget(kelas);
+    baris->addWidget(c1, 1);
+    baris->addWidget(c2, 1);
+    dashBody_->addLayout(baris);
+
+    QFrame* c3 = mkCard();
+    auto* l3 = new QVBoxLayout(c3);
+    l3->setContentsMargins(20, 16, 20, 16);
+    l3->addWidget(mkLabel("Rute terpopuler (tiket terkonfirmasi)", "h2"));
+    QString html;
+    if (st.rutePopuler.empty()) {
+        html = "Belum ada tiket terkonfirmasi.";
+    } else {
+        for (size_t i = 0; i < st.rutePopuler.size(); ++i)
+            html += QString("%1. <b>%2</b> &nbsp; %3 tiket<br>")
+                        .arg((qulonglong)(i + 1)).arg(q(st.rutePopuler[i].first)).arg(st.rutePopuler[i].second);
+    }
+    QLabel* daftar = mkLabel(html, "muted");
+    daftar->setTextFormat(Qt::RichText);
+    daftar->setWordWrap(true);
+    l3->addWidget(daftar);
+    dashBody_->addWidget(c3);
 }
