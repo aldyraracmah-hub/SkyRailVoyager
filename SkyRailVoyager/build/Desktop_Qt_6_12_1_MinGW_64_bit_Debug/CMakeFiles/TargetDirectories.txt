@@ -1,5 +1,0 @@
-C:/Mata Kuliah Ilkomp/Struktur Data/UAS/SkyRailVoyager-main/SkyRailVoyager/build/Desktop_Qt_6_12_1_MinGW_64_bit_Debug/CMakeFiles/SkyRailVoyager.dir
-C:/Mata Kuliah Ilkomp/Struktur Data/UAS/SkyRailVoyager-main/SkyRailVoyager/build/Desktop_Qt_6_12_1_MinGW_64_bit_Debug/CMakeFiles/edit_cache.dir
-C:/Mata Kuliah Ilkomp/Struktur Data/UAS/SkyRailVoyager-main/SkyRailVoyager/build/Desktop_Qt_6_12_1_MinGW_64_bit_Debug/CMakeFiles/rebuild_cache.dir
-C:/Mata Kuliah Ilkomp/Struktur Data/UAS/SkyRailVoyager-main/SkyRailVoyager/build/Desktop_Qt_6_12_1_MinGW_64_bit_Debug/CMakeFiles/SkyRailVoyager_autogen_timestamp_deps.dir
-C:/Mata Kuliah Ilkomp/Struktur Data/UAS/SkyRailVoyager-main/SkyRailVoyager/build/Desktop_Qt_6_12_1_MinGW_64_bit_Debug/CMakeFiles/SkyRailVoyager_autogen.dir
