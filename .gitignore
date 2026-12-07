@@ -1,0 +1,23 @@
+# Build Qt dan CMake
+build/
+build-*/
+CMakeFiles/
+CMakeCache.txt
+cmake-build-*/
+
+# Qt Creator
+*.user
+*.user.*
+.qtcreator/
+
+# Hasil kompilasi
+*.exe
+*.obj
+*.o
+*.dll
+
+# Data pemesanan lokal
+skyrail_data.txt
+
+# Hasil kompilasi testing
+test_engine
